@@ -1,0 +1,288 @@
+{% extends "login/base.html" %}
+{% load static %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/vagas.css' %}">
+<style>
+.modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1000; justify-content:center; align-items:center; }
+.modal.ativo { display:flex; }
+.modal-conteudo { background:var(--container-background); color:var(--text-color); border-radius:10px; padding:30px; max-width:560px; width:90%; position:relative; max-height:90vh; overflow-y:auto; }
+.modal-conteudo h2 { margin-bottom:12px; font-size:20px; }
+.fechar { position:absolute; top:10px; right:16px; font-size:26px; cursor:pointer; color:var(--text-color); background:none; border:none; padding:0; }
+.vaga-info-detalhes { background:var(--requisitos-background); padding:12px; border-radius:6px; margin-bottom:16px; }
+.vaga-info-detalhes p { font-size:14px; margin-bottom:6px; color:var(--text-color); }
+.descricao-completa, .requisitos-completos { margin-bottom:14px; }
+.descricao-completa h3, .requisitos-completos h3 { font-size:15px; margin-bottom:6px; color:var(--text-color); }
+.descricao-completa p, .requisitos-completos p { color:var(--text-color); white-space:pre-line; }
+.acoes-candidatura { margin-top:20px; text-align:center; }
+.btn-candidatar { background:var(--candidatar-button-background); color:white; border:none; padding:12px 24px; border-radius:6px; cursor:pointer; font-size:15px; font-weight:600; }
+.btn-candidatar:hover { background:var(--candidatar-button-hover-background); }
+.upload-area p { margin-bottom:10px; font-size:14px; color:var(--text-color); }
+.upload-area input[type=file] { margin-bottom:12px; display:block; color:var(--text-color); }
+.btn-analisar { background:#185FA5; color:white; border:none; padding:10px 24px; border-radius:8px; cursor:pointer; font-size:14px; font-weight:600; }
+.btn-analisar:hover { background:#0d4a8a; }
+.ia-loading { display:none; padding:20px 0; color:#666; font-size:14px; }
+.ia-resultado { display:none; margin-top:16px; }
+.pct-wrap { text-align:center; margin-bottom:16px; }
+.pct-label { font-size:13px; color:#666; margin-bottom:4px; }
+.pct-num { font-size:46px; font-weight:700; }
+.pct-bar-bg { background:#eee; border-radius:99px; height:12px; margin:8px auto; max-width:300px; overflow:hidden; }
+.pct-bar { height:12px; border-radius:99px; width:0; transition:width 1.2s ease; }
+.tags-wrap { margin-bottom:12px; }
+.tags-wrap strong { font-size:14px; display:block; margin-bottom:6px; }
+.tag-ok { display:inline-block; background:#E1F5EE; color:#0F6E56; font-size:12px; padding:3px 10px; border-radius:99px; margin:3px 2px; }
+.tag-miss { display:inline-block; background:#FAECE7; color:#993C1D; font-size:12px; padding:3px 10px; border-radius:99px; margin:3px 2px; }
+.ia-resumo { font-size:13px; color:#555; line-height:1.7; margin-top:10px; }
+.ia-vaga-nome { color:#666; margin-bottom:16px; font-size:14px; }
+</style>
+{% endblock %}
+
+{% block title %}Vagas Disponíveis{% endblock %}
+
+{% block content %}
+<script>document.body.classList.add('page-layout');</script>
+
+<div class="vagas-header">
+    <h1>Vagas Disponíveis</h1>
+</div>
+
+<form method="get" class="filtros">
+    <input type="text" name="busca" placeholder="🔍 Buscar vaga por título..." value="{{ request.GET.busca }}">
+    <input type="text" name="localizacao" placeholder="📍 Localização..." value="{{ request.GET.localizacao }}">
+    <button type="submit">Filtrar</button>
+</form>
+
+<div id="vagas-lista" class="vagas-grid">
+    {% if vagas %}
+        {% for vaga in vagas %}
+            <div class="vaga-card">
+                <div class="vaga-header">
+                    <h3>{{ vaga.title }}</h3>
+                    {% if user.is_authenticated and user.profile.role == 'RH' %}
+                        <div class="vaga-actions">
+                            <button type="button" class="btn-editar" onclick="editarVaga({{ vaga.id }})" title="Editar">✏️</button>
+                            <button type="button" class="btn-excluir" onclick="excluirVaga({{ vaga.id }})" title="Excluir">🗑️</button>
+                        </div>
+                    {% endif %}
+                </div>
+                <div class="vaga-info">
+                    <p class="localizacao">📍 {{ vaga.location }}</p>
+                    {% if vaga.salary %}<p class="salario">💰 {{ vaga.salary }}</p>{% endif %}
+                    <p class="data-publicacao">📅 {{ vaga.data_publication|date:"d/m/Y" }}</p>
+                </div>
+                <p class="descricao">{{ vaga.description|truncatewords:20 }}</p>
+                {% if vaga.requirements %}
+                    <div class="requisitos">
+                        <strong>Requisitos:</strong>
+                        <p>{{ vaga.requirements|truncatewords:15 }}</p>
+                    </div>
+                {% endif %}
+                <button type="button" class="btn-detalhes" onclick="verDetalhes({{ vaga.id }})">Ver detalhes</button>
+            </div>
+        {% endfor %}
+    {% else %}
+        <p style="text-align:center;color:var(--text-muted);grid-column:1/-1;">Nenhuma vaga encontrada.</p>
+    {% endif %}
+</div>
+
+{% if user.is_authenticated and user.profile.role == 'RH' %}
+<button type="button" class="btn-adicionar-vaga-flutuante" onclick="abrirModalAdicionarVaga()">+</button>
+{% endif %}
+
+<!-- Modal detalhes -->
+<div id="modal-detalhes" class="modal">
+    <div class="modal-conteudo">
+        <button class="fechar" onclick="fecharModal('modal-detalhes')">&times;</button>
+        <div id="detalhes-content"></div>
+    </div>
+</div>
+
+<!-- Modal IA -->
+<div id="modal-ia" class="modal">
+    <div class="modal-conteudo">
+        <button class="fechar" onclick="fecharModal('modal-ia')">&times;</button>
+        <h2>Análise de Compatibilidade com IA</h2>
+        <p class="ia-vaga-nome" id="ia-vaga-nome"></p>
+        <div class="upload-area" id="ia-upload">
+            <p>Envie seu currículo em PDF para a IA analisar sua compatibilidade com esta vaga:</p>
+            <input type="file" id="curriculo-input" accept=".pdf">
+            <button class="btn-analisar" onclick="enviarCurriculo()">Analisar com IA</button>
+        </div>
+        <div class="ia-loading" id="ia-loading">⏳ Analisando seu currículo com IA...</div>
+        <div class="ia-resultado" id="ia-resultado">
+            <div class="pct-wrap">
+                <div class="pct-label">Compatibilidade com a vaga</div>
+                <div class="pct-num" id="ia-pct"></div>
+                <div class="pct-bar-bg"><div class="pct-bar" id="ia-barra"></div></div>
+            </div>
+            <div class="tags-wrap" id="ia-fortes"></div>
+            <div class="tags-wrap" id="ia-faltando"></div>
+            <p class="ia-resumo" id="ia-resumo"></p>
+        </div>
+    </div>
+</div>
+
+<!-- Modal adicionar/editar vaga (RH) -->
+{% if user.is_authenticated and user.profile.role == 'RH' %}
+<div id="modal-vaga" class="modal">
+    <div class="modal-conteudo">
+        <button class="fechar" onclick="fecharModal('modal-vaga')">&times;</button>
+        <h3 id="modal-vaga-titulo">Adicionar Nova Vaga</h3>
+        <form id="form-vaga" onsubmit="salvarVaga(event)">
+            {% csrf_token %}
+            <input type="hidden" id="vaga-id" name="vaga_id">
+            <div class="form-group"><label>Título *</label><input type="text" id="title" name="title" required></div>
+            <div class="form-group"><label>Localização *</label><input type="text" id="location" name="location" required></div>
+            <div class="form-group"><label>Salário</label><input type="text" id="salary" name="salary" placeholder="Ex: R$ 2.000"></div>
+            <div class="form-group"><label>Descrição *</label><textarea id="description" name="description" rows="4" required></textarea></div>
+            <div class="form-group"><label>Requisitos</label><textarea id="requirements" name="requirements" rows="3"></textarea></div>
+            <div class="form-actions">
+                <button type="button" onclick="fecharModal('modal-vaga')">Cancelar</button>
+                <button type="submit" id="btn-salvar">Salvar Vaga</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const vagas = {{ vagas_json|safe }};
+let vagaAtual = null;
+
+function verDetalhes(id) {
+    const v = vagas.find(x => x.id === id);
+    if (!v) return;
+    vagaAtual = v;
+    const isCandidato = {{ user.is_authenticated|yesno:"true,false" }} && "{{ user.profile.role }}" === "Candidato";
+    document.getElementById('detalhes-content').innerHTML = `
+        <h2>${v.title}</h2>
+        <div class="vaga-info-detalhes">
+            <p>📍 <strong>Localização:</strong> ${v.location}</p>
+            ${v.salary ? `<p>💰 <strong>Salário:</strong> ${v.salary}</p>` : ''}
+            ${v.data_publication ? `<p>📅 <strong>Publicado em:</strong> ${v.data_publication}</p>` : ''}
+        </div>
+        <div class="descricao-completa"><h3>Descrição</h3><p>${v.description}</p></div>
+        ${v.requirements ? `<div class="requisitos-completos"><h3>Requisitos</h3><p>${v.requirements}</p></div>` : ''}
+        <div class="acoes-candidatura">
+            ${isCandidato ? `<button class="btn-candidatar" onclick="abrirIA()">Candidatar-se e Analisar com IA</button>` : ''}
+        </div>
+    `;
+    abrirModal('modal-detalhes');
+}
+
+function abrirIA() {
+    fecharModal('modal-detalhes');
+    document.getElementById('ia-vaga-nome').textContent = 'Vaga: ' + vagaAtual.title;
+    document.getElementById('ia-upload').style.display = 'block';
+    document.getElementById('ia-loading').style.display = 'none';
+    document.getElementById('ia-resultado').style.display = 'none';
+    document.getElementById('curriculo-input').value = '';
+    abrirModal('modal-ia');
+}
+
+async function lerPDF(file) {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = async (e) => {
+            try {
+                const pdf = await pdfjsLib.getDocument(new Uint8Array(e.target.result)).promise;
+                let texto = '';
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const content = await page.getTextContent();
+                    texto += content.items.map(item => item.str).join(' ') + '\n';
+                }
+                resolve(texto);
+            } catch { resolve(''); }
+        };
+        reader.readAsArrayBuffer(file);
+    });
+}
+
+async function enviarCurriculo() {
+    const input = document.getElementById('curriculo-input');
+    if (!input.files.length) { alert('Selecione um arquivo PDF.'); return; }
+
+    document.getElementById('ia-upload').style.display = 'none';
+    document.getElementById('ia-loading').style.display = 'block';
+    document.getElementById('ia-resultado').style.display = 'none';
+
+    const textoCurriculo = await lerPDF(input.files[0]);
+
+    const formData = new FormData();
+    formData.append('curriculo_texto', textoCurriculo);
+    formData.append('vaga_id', vagaAtual.id);
+    formData.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+
+    fetch('/login/analisar-curriculo/', { method:'POST', body:formData })
+    .then(r => r.json())
+    .then(data => {
+        document.getElementById('ia-loading').style.display = 'none';
+        if (data.erro) { alert('Erro: ' + data.erro); document.getElementById('ia-upload').style.display = 'block'; return; }
+        const r = data.resultado;
+        const pct = Math.min(100, Math.max(0, Math.round(r.porcentagem)));
+        const cor = pct >= 70 ? '#1D9E75' : pct >= 45 ? '#BA7517' : '#D85A30';
+        document.getElementById('ia-pct').textContent = pct + '%';
+        document.getElementById('ia-pct').style.color = cor;
+        document.getElementById('ia-barra').style.background = cor;
+        setTimeout(() => { document.getElementById('ia-barra').style.width = pct + '%'; }, 100);
+        if (r.pontos_fortes?.length) {
+            document.getElementById('ia-fortes').innerHTML = '<strong>✅ Pontos fortes</strong><br>' + r.pontos_fortes.map(p => `<span class="tag-ok">${p}</span>`).join('');
+        }
+        if (r.pontos_faltantes?.length) {
+            document.getElementById('ia-faltando').innerHTML = '<strong>📌 O que pode melhorar</strong><br>' + r.pontos_faltantes.map(p => `<span class="tag-miss">${p}</span>`).join('');
+        }
+        document.getElementById('ia-resumo').textContent = r.resumo || '';
+        document.getElementById('ia-resultado').style.display = 'block';
+    })
+    .catch(() => { document.getElementById('ia-loading').style.display='none'; document.getElementById('ia-upload').style.display='block'; alert('Erro ao conectar.'); });
+}
+
+{% if user.is_authenticated and user.profile.role == 'RH' %}
+function abrirModalAdicionarVaga() {
+    document.getElementById('modal-vaga-titulo').textContent = 'Adicionar Nova Vaga';
+    document.getElementById('btn-salvar').textContent = 'Adicionar Vaga';
+    document.getElementById('form-vaga').reset();
+    document.getElementById('vaga-id').value = '';
+    abrirModal('modal-vaga');
+}
+function editarVaga(vagaId) {
+    fetch(`/login/vagas/obter/${vagaId}/`).then(r => r.json()).then(data => {
+        if (data.success) {
+            const v = data.vaga;
+            document.getElementById('modal-vaga-titulo').textContent = 'Editar Vaga';
+            document.getElementById('btn-salvar').textContent = 'Salvar Alterações';
+            document.getElementById('vaga-id').value = v.id;
+            document.getElementById('title').value = v.title;
+            document.getElementById('location').value = v.location;
+            document.getElementById('salary').value = v.salary;
+            document.getElementById('description').value = v.description;
+            document.getElementById('requirements').value = v.requirements;
+            abrirModal('modal-vaga');
+        }
+    });
+}
+function excluirVaga(vagaId) {
+    if (confirm('Tem certeza que deseja excluir esta vaga?')) {
+        fetch(`/login/vagas/excluir/${vagaId}/`, { method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'} })
+        .then(r => r.json()).then(data => { if (data.success) location.reload(); });
+    }
+}
+function salvarVaga(event) {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const vagaId = document.getElementById('vaga-id').value;
+    const url = vagaId ? `/login/vagas/editar/${vagaId}/` : '/login/vagas/adicionar/';
+    fetch(url, { method:'POST', body:formData, headers:{'X-CSRFToken':'{{ csrf_token }}'} })
+    .then(r => r.json()).then(data => { if (data.success) { fecharModal('modal-vaga'); location.reload(); } });
+}
+{% endif %}
+
+function abrirModal(id) { document.getElementById(id).classList.add('ativo'); document.body.style.overflow='hidden'; }
+function fecharModal(id) { document.getElementById(id).classList.remove('ativo'); document.body.style.overflow='auto'; }
+document.addEventListener('click', e => { if (e.target.classList.contains('modal') && e.target.classList.contains('ativo')) fecharModal(e.target.id); });
+</script>
+{% endblock %}
